@@ -1066,15 +1066,101 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
     }
 }
 
-pub fn check_software_update() {
-    if is_custom_client() {
-        return;
+// ===== Family build (自用家庭版) =====
+// 服务器、Key 写死在这里；升级检查走自己的服务器，不再访问官方。
+pub const FAMILY_SERVER: &str = "rd.91-rich.net";
+pub const FAMILY_KEY: &str = "Am6kEgqxpGdWPtDmm9RZbsSgEi6mjRbjve9XANkNFhc=";
+/// 每次发布新版本时加 1，并同步修改服务器上的 version.json。
+pub const FAMILY_BUILD: u64 = 1;
+const FAMILY_UPDATE_JSON: &str = "https://desk.91-rich.net/dl/version.json";
+const FAMILY_UPDATE_URL_PREFIX: &str = "https://desk.91-rich.net/";
+
+pub fn apply_family_preset() {
+    {
+        let mut s = config::OVERWRITE_SETTINGS.write().unwrap();
+        s.insert("custom-rendezvous-server".to_owned(), FAMILY_SERVER.to_owned());
+        s.insert(keys::OPTION_RELAY_SERVER.to_owned(), FAMILY_SERVER.to_owned());
+        s.insert("key".to_owned(), FAMILY_KEY.to_owned());
     }
+    {
+        let mut b = config::BUILTIN_SETTINGS.write().unwrap();
+        for k in [
+            "hide-server-settings",
+            "hide-proxy-settings",
+            "hide-websocket-settings",
+        ] {
+            b.insert(k.to_owned(), "Y".to_owned());
+        }
+    }
+    // Mac 版只做控制端，不提供被控功能。
+    #[cfg(target_os = "macos")]
+    config::HARD_SETTINGS
+        .write()
+        .unwrap()
+        .insert("conn-type".to_owned(), "outgoing".to_owned());
+}
+
+pub fn check_software_update() {
     let opt = LocalConfig::get_option(keys::OPTION_ENABLE_CHECK_UPDATE);
     if config::option2bool(keys::OPTION_ENABLE_CHECK_UPDATE, &opt) {
-        std::thread::spawn(move || allow_err!(do_check_software_update()));
+        std::thread::spawn(move || {
+            if do_check_family_update().is_err() {
+                clear_software_update_url();
+            }
+        });
     }
 }
+
+fn family_platform_key() -> Option<&'static str> {
+    if cfg!(target_os = "android") {
+        Some("android")
+    } else if cfg!(target_os = "macos") {
+        Some("macos")
+    } else {
+        None
+    }
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn do_check_family_update() -> ResultType<()> {
+    let Some(platform) = family_platform_key() else {
+        return Ok(());
+    };
+    let mut bytes = None;
+    for tls_type in [TlsType::Rustls, TlsType::NativeTls] {
+        let client = create_http_client_async(tls_type, false);
+        if let Ok(resp) = client.get(FAMILY_UPDATE_JSON).send().await {
+            if resp.status().is_success() {
+                if let Ok(b) = resp.bytes().await {
+                    bytes = Some(b);
+                    break;
+                }
+            }
+        }
+    }
+    let Some(bytes) = bytes else {
+        bail!("family update check failed");
+    };
+    let v: Value = serde_json::from_slice(&bytes)?;
+    let build = v[platform]["build"].as_u64().unwrap_or(0);
+    let url = v[platform]["url"].as_str().unwrap_or("").to_owned();
+    if build > FAMILY_BUILD && url.starts_with(FAMILY_UPDATE_URL_PREFIX) {
+        #[cfg(feature = "flutter")]
+        {
+            let mut m = HashMap::new();
+            m.insert("name", "check_software_update_finish");
+            m.insert("url", &url);
+            if let Ok(data) = serde_json::to_string(&m) {
+                let _ = crate::flutter::push_global_event(crate::flutter::APP_TYPE_MAIN, data);
+            }
+        }
+        *SOFTWARE_UPDATE_URL.lock().unwrap() = url;
+    } else {
+        clear_software_update_url();
+    }
+    Ok(())
+}
+// ===== End family build =====
 
 pub(crate) fn release_id_from_update_url(update_url: &str) -> ResultType<String> {
     let url = url::Url::parse(update_url)?;
@@ -2516,6 +2602,7 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
 }
 
 pub fn load_custom_client() {
+    apply_family_preset();
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
