@@ -1071,7 +1071,7 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
 pub const FAMILY_SERVER: &str = "rd.91-rich.net";
 pub const FAMILY_KEY: &str = "Am6kEgqxpGdWPtDmm9RZbsSgEi6mjRbjve9XANkNFhc=";
 /// 每次发布新版本时加 1，并同步修改服务器上的 version.json。
-pub const FAMILY_BUILD: u64 = 1;
+pub const FAMILY_BUILD: u64 = 2;
 const FAMILY_UPDATE_JSON: &str = "https://desk.91-rich.net/dl/version.json";
 const FAMILY_UPDATE_URL_PREFIX: &str = "https://desk.91-rich.net/";
 
