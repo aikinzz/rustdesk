@@ -17,9 +17,9 @@ on:
         options: [all, android, macos, windows, desktop]
         default: all
       mac-runner:
-        description: "macOS arm64 runner label (switch when one is out of capacity)"
+        description: "macOS runner label; *-intel builds x86_64 (runs on Apple Silicon via Rosetta)"
         type: choice
-        options: [macos-15, macos-14, macos-26]
+        options: [macos-15, macos-26, macos-26-intel, macos-15-intel]
         default: macos-15
 
 # NOTE: F-Droid builder script 'flutter/build_fdroid.sh' reads environment
@@ -468,13 +468,13 @@ jobs:
       matrix:
         job:
           - {
-              target: aarch64-apple-darwin,
+              target: "${{ endsWith(inputs.mac-runner, '-intel') && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}",
               os: "${{ inputs.mac-runner || 'macos-15' }}",
               # extra-build-args: "--disable-flutter-texture-render", # disable this for mac, because we see a lot of users reporting flickering both on arm and x64, and we can not confirm if texture rendering has better performance if htere is no vram, https://github.com/rustdesk/rustdesk/issues/6296
-              extra-build-args: "--screencapturekit",
-              extra-cargo-features: ",screencapturekit",
-              arch: aarch64,
-              vcpkg-triplet: arm64-osx,
+              extra-build-args: "${{ !endsWith(inputs.mac-runner, '-intel') && '--screencapturekit' || '' }}",
+              extra-cargo-features: "${{ !endsWith(inputs.mac-runner, '-intel') && ',screencapturekit' || '' }}",
+              arch: "${{ endsWith(inputs.mac-runner, '-intel') && 'x86_64' || 'aarch64' }}",
+              vcpkg-triplet: "${{ endsWith(inputs.mac-runner, '-intel') && 'x64-osx' || 'arm64-osx' }}",
             }
     steps:
       - name: Export GitHub Actions cache environment variables
