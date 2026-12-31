@@ -1071,7 +1071,7 @@ pub fn is_modifier(evt: &KeyEvent) -> bool {
 pub const FAMILY_SERVER: &str = "rd.91-rich.net";
 pub const FAMILY_KEY: &str = "Am6kEgqxpGdWPtDmm9RZbsSgEi6mjRbjve9XANkNFhc=";
 /// 每次发布新版本时加 1，并同步修改服务器上的 version.json。
-pub const FAMILY_BUILD: u64 = 2;
+pub const FAMILY_BUILD: u64 = 3;
 const FAMILY_UPDATE_JSON: &str = "https://desk.91-rich.net/dl/version.json";
 const FAMILY_UPDATE_URL_PREFIX: &str = "https://desk.91-rich.net/";
 
@@ -1092,12 +1092,22 @@ pub fn apply_family_preset() {
             b.insert(k.to_owned(), "Y".to_owned());
         }
     }
-    // Mac 版只做控制端，不提供被控功能。
-    #[cfg(target_os = "macos")]
-    config::HARD_SETTINGS
-        .write()
-        .unwrap()
-        .insert("conn-type".to_owned(), "outgoing".to_owned());
+    // 电脑端（Mac / Windows）只做控制端，不提供被控功能。
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    {
+        let mut h = config::HARD_SETTINGS.write().unwrap();
+        h.insert("conn-type".to_owned(), "outgoing".to_owned());
+        // 没有账号服务器：隐藏登录和地址簿（群组随登录一起隐藏）。
+        for k in ["disable-account", "disable-ab"] {
+            h.insert(k.to_owned(), "Y".to_owned());
+        }
+        drop(h);
+        // 同时控制多台手机：每台手机默认单独开一个窗口，可以并排摆放。
+        config::DEFAULT_LOCAL_SETTINGS.write().unwrap().insert(
+            "enable-open-new-connections-in-tabs".to_owned(),
+            "N".to_owned(),
+        );
+    }
 }
 
 pub fn check_software_update() {
@@ -1116,6 +1126,8 @@ fn family_platform_key() -> Option<&'static str> {
         Some("android")
     } else if cfg!(target_os = "macos") {
         Some("macos")
+    } else if cfg!(target_os = "windows") {
+        Some("windows")
     } else {
         None
     }
