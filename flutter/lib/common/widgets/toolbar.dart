@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
+import 'package:flutter_hbb/common/android_paste.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
 import 'package:flutter_hbb/common/widgets/login.dart';
@@ -501,6 +502,31 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
     );
   }
   // paste
+  if ((isMacOS || isWindows) &&
+      isDefaultConn &&
+      ffiModel.isPeerAndroid &&
+      bind.mainGetBuildinOption(key: kOptionHideToolbarSendClipboardKeystrokes) !=
+          'Y') {
+    bool canPaste() =>
+        !ffi.closed &&
+        ffiModel.isPeerAndroid &&
+        !ffiModel.viewOnly &&
+        ffiModel.keyboard &&
+        ffi.inputModel.keyboardInputAllowed;
+    if (canPaste()) {
+      v.add(TTextMenu(
+          child: const Text('粘贴文字到手机'),
+          actionId: kShortcutActionSendClipboardKeystrokes,
+          onPressed: () async {
+            final error = await pasteAndroidText(
+              canSend: canPaste,
+              send: (text) =>
+                  bind.sessionInputString(sessionId: sessionId, value: text),
+            );
+            if (error != null && !ffi.closed) showToast(error);
+          }));
+    }
+  }
   if (isDefaultConn &&
       pi.platform != kPeerPlatformAndroid &&
       perms['keyboard'] != false &&

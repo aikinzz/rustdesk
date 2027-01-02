@@ -400,6 +400,20 @@ pub fn runs_on_release(action_id: &str) -> bool {
     action_id == action_id::SEND_CLIPBOARD_KEYSTROKES || RELEASE_ACTION_IDS.contains(&action_id)
 }
 
+// A family Android host can receive keyboard text even with clipboard sync off.
+#[cfg(feature = "flutter")]
+fn is_local_paste(event: &rdev::Event) -> bool {
+    if !cfg!(any(target_os = "macos", target_os = "windows"))
+        || !matches!(event.event_type, rdev::EventType::KeyPress(rdev::Key::KeyV))
+        || current().pass_through
+    {
+        return false;
+    }
+    let mods = super::client::get_modifiers_state(false, false, false, false);
+    // alt, ctrl, shift, command
+    mods == (false, cfg!(target_os = "windows"), false, cfg!(target_os = "macos"))
+}
+
 /// Forget the modifiers a session released on its remote and the actions it
 /// still owes on key release. Fired keys are physical and stay owned until
 /// their release, whichever session gets it.
@@ -521,15 +535,23 @@ pub fn try_dispatch(
     }
     // A forwarded press keeps ownership through repeats. Adding modifiers
     // while it is held must not consume the key-up owed to the remote.
-    let action_id = match event.event_type {
-        EventType::KeyPress(key) if super::TO_RELEASE.lock().unwrap().contains_key(&key) => None,
-        _ => match_event(event),
+    let forwarded = matches!(event.event_type,
+        EventType::KeyPress(key) if super::TO_RELEASE.lock().unwrap().contains_key(&key));
+    let (action_id, peer) = match (!forwarded).then(|| match_event(event)).flatten() {
+        Some(action) => (action, peer()),
+        None if !forwarded && is_local_paste(event) => {
+            let platform = peer();
+            if platform != super::OS_LOWER_ANDROID {
+                restore_remote_modifiers(sid, event, keyboard_mode, || platform, &send);
+                return false;
+            }
+            (action_id::SEND_CLIPBOARD_KEYSTROKES.to_owned(), platform)
+        }
+        None => {
+            restore_remote_modifiers(sid, event, keyboard_mode, peer, &send);
+            return false;
+        }
     };
-    let Some(action_id) = action_id else {
-        restore_remote_modifiers(sid, event, keyboard_mode, peer, &send);
-        return false;
-    };
-    let peer = peer();
     if runs_on_release(&action_id)
         || matches!(action_id.as_str(),
             action_id::TOGGLE_VIEW_ONLY | action_id::TOGGLE_SHOW_MY_CURSOR
@@ -1527,6 +1549,34 @@ mod tests {
         clear_session_state(&SID_A);
         assert_eq!(pending_for(Key::KeyW), None, "a closed session owes nothing");
         assert!(dispatch(&SID_A, &make_release(Key::KeyW)), "but its key stays owned");
+        release_chord(chord);
+    }
+
+    #[cfg(all(feature = "flutter", any(target_os = "macos", target_os = "windows")))]
+    #[test]
+    fn android_paste_only_claims_primary_v_once_in_the_originating_session() {
+        use base::message_proto::KeyboardMode;
+        use rdev::Key;
+
+        let _guard = CACHE_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let chord = enable_defaults_and_hold_chord();
+        release_chord(chord);
+        *CACHE.write().unwrap() = Arc::new(Bindings::default());
+        let dispatch = |peer: &str, event: &rdev::Event| {
+            try_dispatch(Some(&SID_A), event, "map", || peer.to_owned(), |_| {})
+        };
+        let press = make_press(Key::KeyV);
+        assert!(!dispatch("android", &press));
+        super::super::event_to_key_events("android".into(), &make_press(chord[0]), KeyboardMode::Map, None);
+        assert!(!dispatch("windows", &press));
+        assert!(dispatch("android", &press));
+        assert!(dispatch("android", &press));
+        assert_eq!(RELEASE_ACTIONS.lock().unwrap().get(&Key::KeyV).cloned(),
+            Some((SID_A, action_id::SEND_CLIPBOARD_KEYSTROKES.to_owned())));
+        let release = make_release(Key::KeyV);
+        assert!(dispatch("android", &release));
+        assert!(!dispatch("android", &release));
+        clear_session_state(&SID_A);
         release_chord(chord);
     }
 
