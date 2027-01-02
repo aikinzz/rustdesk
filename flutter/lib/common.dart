@@ -4121,6 +4121,11 @@ void checkUpdate() {
           kCheckSoftwareUpdateFinish, kCheckSoftwareUpdateFinish,
           (Map<String, dynamic> evt) async {
         if (evt['url'] is String) {
+          // A separately rebuilt Windows UI can be newer than its native core.
+          const currentPackage =
+              String.fromEnvironment('FAMILY_WINDOWS_PACKAGE_URL');
+          if (isWindows && currentPackage.isNotEmpty &&
+              evt['url'] == currentPackage) return;
           stateGlobal.updateUrl.value = evt['url'];
         }
       });

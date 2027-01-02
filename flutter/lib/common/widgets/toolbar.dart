@@ -445,6 +445,26 @@ void showWaylandKeyboardInputWarningDialog(
   unawaited(dialogFuture.whenComplete(() => dialogClosed = true));
 }
 
+bool canPasteToAndroid(FFI ffi) =>
+    (isMacOS || isWindows) &&
+    !ffi.closed &&
+    ffi.connType == ConnType.defaultConn &&
+    ffi.ffiModel.isPeerAndroid &&
+    !ffi.ffiModel.viewOnly &&
+    ffi.ffiModel.keyboard &&
+    ffi.inputModel.keyboardInputAllowed &&
+    bind.mainGetBuildinOption(key: kOptionHideToolbarSendClipboardKeystrokes) !=
+        'Y';
+
+Future<void> pasteToAndroid(FFI ffi) async {
+  final sessionId = ffi.sessionId;
+  final error = await pasteAndroidText(
+    canSend: () => ffi.sessionId == sessionId && canPasteToAndroid(ffi),
+    send: (text) => bind.sessionInputString(sessionId: sessionId, value: text),
+  );
+  if (error != null && !ffi.closed) showToast(error);
+}
+
 List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
   final ffiModel = ffi.ffiModel;
   final pi = ffiModel.pi;
@@ -502,30 +522,11 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
     );
   }
   // paste
-  if ((isMacOS || isWindows) &&
-      isDefaultConn &&
-      ffiModel.isPeerAndroid &&
-      bind.mainGetBuildinOption(key: kOptionHideToolbarSendClipboardKeystrokes) !=
-          'Y') {
-    bool canPaste() =>
-        !ffi.closed &&
-        ffiModel.isPeerAndroid &&
-        !ffiModel.viewOnly &&
-        ffiModel.keyboard &&
-        ffi.inputModel.keyboardInputAllowed;
-    if (canPaste()) {
-      v.add(TTextMenu(
-          child: const Text('粘贴文字到手机'),
-          actionId: kShortcutActionSendClipboardKeystrokes,
-          onPressed: () async {
-            final error = await pasteAndroidText(
-              canSend: canPaste,
-              send: (text) =>
-                  bind.sessionInputString(sessionId: sessionId, value: text),
-            );
-            if (error != null && !ffi.closed) showToast(error);
-          }));
-    }
+  if (canPasteToAndroid(ffi)) {
+    v.add(TTextMenu(
+        child: const Text('粘贴文字到手机'),
+        actionId: kShortcutActionSendClipboardKeystrokes,
+        onPressed: () => pasteToAndroid(ffi)));
   }
   if (isDefaultConn &&
       pi.platform != kPeerPlatformAndroid &&

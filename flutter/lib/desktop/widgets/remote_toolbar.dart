@@ -836,6 +836,20 @@ class _RemoteToolbarState extends State<RemoteToolbar> {
 
     toolbarItems
         .add(_ControlMenu(id: widget.id, ffi: widget.ffi, state: widget.state));
+    if (isWindows) {
+      toolbarItems.add(Consumer<FfiModel>(builder: (_, model, __) {
+        if (!model.isPeerAndroid || !canPasteToAndroid(widget.ffi)) {
+          return const Offstage();
+        }
+        return _IconMenuButton(
+          icon: const Center(child: Icon(Icons.paste, size: 18, color: Colors.white)),
+          tooltip: '粘贴文字到手机',
+          onPressed: () => pasteToAndroid(widget.ffi),
+          color: _ToolbarTheme.blueColor,
+          hoverColor: _ToolbarTheme.hoverBlueColor,
+        );
+      }));
+    }
     if (bind.mainGetBuildinOption(key: kOptionHideToolbarDisplaySettings) !=
         'Y') {
       toolbarItems.add(_DisplayMenu(
